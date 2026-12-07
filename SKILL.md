@@ -100,6 +100,18 @@ Rules that prevent 90% of broken renders:
 - Clip frame rate and composition frame rate must match. Render Manim with `-r 1920,1080 --fps 30` when Remotion uses 30 fps, or accept judder.
 - Text that appears in both engines must use the same font file, installed in both environments.
 
+### Captions come from an SRT, not from arithmetic
+
+Hand-typing `from` / `durationInFrames` for forty cues is where batches break. Treat the transcript (or the editor's SRT export) as the source of truth:
+
+```bash
+python <skill>/scripts/subtitles.py subs.srt --base data/01.json --offset 3 --max-chars 24
+```
+
+It computes `frame = round(seconds × fps)`, splits cues longer than `--max-chars` at sentence then clause boundaries (splitting the duration by character count), trims cues that overlap the previous one, clamps anything past the composition with a warning, and rewrites only the `caption` scenes — `title`, `clip` and `outro` are left untouched. Use `--offset` when the voice track starts after an intro; use `--print` to inspect without writing.
+
+Two rules the script enforces because they are always bugs: **no overlapping captions** (two boxes on screen at once) and **a minimum of 18 frames** per cue (anything shorter is unreadable at 30fps).
+
 ## Step 3 — Render the pieces
 
 Manim first (slow), Remotion second (fast). Transparent background when a clip will sit on top of Remotion content:
@@ -167,5 +179,6 @@ Read only what the task needs.
 | `scripts/check_env.py` | Environment report; run before any build |
 | `scripts/scaffold.py` | Create a project from `assets/templates/` |
 | `scripts/build.py` | Manim → Remotion batch build with cache |
+| `scripts/subtitles.py` | SRT → caption scenes with frame-accurate timing |
 | `assets/templates/remotion/` | Minimal working Remotion project (TS, 4.x) |
 | `assets/templates/manim/scene.py` | Transparent-background scene template |

@@ -86,9 +86,25 @@ Invariants the build script validates before rendering:
 4. `durationInFrames == round(seconds * fps)` where `seconds` is the intended length.
 5. No scene overlaps a preceding scene of a different type unless intentional (captions overlapping clips is allowed and expected).
 
+## Captions
+
+Caption timing is derived, never authored. `scripts/subtitles.py` converts an SRT into `caption` scenes and enforces the invariants that keep burned-in subtitles readable:
+
+| Invariant | Why |
+|---|---|
+| `frame = round(seconds × fps)` | hand-rounded frames drift by seconds over a 10-minute video |
+| No overlap between consecutive cues | `Video.tsx` stacks `Sequence`s, so overlapping cues render two boxes simultaneously |
+| ≥ 18 frames per cue at 30 fps | shorter than ~0.6 s cannot be read |
+| Cues split at sentence, then clause boundaries | keeps line length under `--max-chars` without cutting words in half |
+| Nothing past `durationInFrames` | an over-long cue silently disappears instead of warning |
+
+`--offset` shifts the whole track, which is what you need when an intro plays before the narration starts. `--base` merges into an existing data file, replacing only the caption scenes, so re-running after a script change does not disturb the timeline around them.
+
+For speech-to-text, produce the SRT with any ASR tool first (Whisper, a cloud API, or the editor's built-in transcription) and feed the result in. Word-level timings from ASR are usually better than sentence-level: split the sentence cues and let each shorter cue get its own timecode.
+
 ## Cache semantics
 
-Manim renders are keyed by `sha256(scene_source + quality + fps + resolution)`. When the hash matches `.cache/manim/<hash>.mov`, the render is skipped and the clip is copied. Editing one scene invalidates only that scene.
+Manim renders are keyed by `sha256(scene_source + quality + fps + resolution)`. When the hash matches `.cache/manim/<hash>.webm`, the render is skipped and the clip is copied.
 
 When `transparent: true`, the cached artifact is `<hash>.webm` (VP9 with alpha), not the raw `.mov`: the transcode is expensive, so it is cached alongside and reused. The raw `.mov` is kept for debugging and is never fed to Remotion.
 

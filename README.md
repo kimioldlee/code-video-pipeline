@@ -85,6 +85,7 @@ scripts/
   check_env.py                # tool + license report
   scaffold.py                 # generate a project from assets/templates
   build.py                    # Manim → Remotion batch build with cache
+  subtitles.py                # SRT → frame-accurate caption scenes
 assets/templates/
   remotion/                   # working TypeScript project (Remotion 4.x)
   manim/scene.py              # transparent-background scene template
@@ -110,6 +111,16 @@ One JSON per video; `build.json` holds the engine config and the scene map.
 ```
 
 `build.py` validates fps/resolution consistency, scene bounds, and clip references before rendering anything, and refuses unsafe names.
+
+## Subtitles
+
+Caption timing is derived from an SRT, never hand-typed:
+
+```bash
+python scripts/subtitles.py subs.srt --base data/01.json --offset 3 --max-chars 24
+```
+
+It converts seconds to frames, splits long cues at sentence then clause boundaries, trims overlaps, clamps anything past the end (with a warning), and rewrites only the `caption` scenes. Two invariants are enforced because violating them is always a bug: no two captions on screen at once, and at least 18 frames per cue at 30 fps.
 
 ## Licensing
 
