@@ -71,8 +71,11 @@ def parse_srt(raw: str) -> list[dict]:
 
 def split_text(text: str, max_chars: int) -> list[str]:
     """Split on sentence enders, then clauses, then hard-cut."""
+    trailing = "，,、；;：: "
     if len(text) <= max_chars:
-        return [text]
+        # A cue that fits still needs the dangling comma removed.
+        cleaned = text.rstrip(trailing).strip()
+        return [cleaned or text]
     parts = []
     buf = ""
     for ch in text:
@@ -182,6 +185,12 @@ def main() -> int:
     ap.add_argument("--max-chars", type=int, default=28)
     ap.add_argument("--min-frames", type=int, default=18)
     ap.add_argument("--total-frames", type=int, default=None)
+    ap.add_argument(
+        "--drop-before",
+        type=float,
+        default=None,
+        help="seconds; skip cues starting earlier (use when a title card already shows that line)",
+    )
     ap.add_argument("--print", action="store_true", help="print scenes instead of writing")
     args = ap.parse_args()
 
@@ -204,6 +213,15 @@ def main() -> int:
         return 2
 
     cues = parse_srt(srt_path.read_text(encoding="utf-8", errors="replace"))
+    if args.drop_before is not None:
+        dropped = [c for c in cues if c["start"] < args.drop_before]
+        cues = [c for c in cues if c["start"] >= args.drop_before]
+        if dropped:
+            print(
+                f"skipped {len(dropped)} cue(s) before {args.drop_before}s "
+                "(title card already carries them)",
+                file=sys.stderr,
+            )
     if not cues:
         print("error: no usable cues found in the SRT", file=sys.stderr)
         return 2

@@ -46,11 +46,11 @@ const renderScene = (scene: Scene, index: number, accentColor: string) => {
   );
 };
 
-export const Video: FC<VideoProps> = ({scenes, accentColor, audio}) => {
+export const Video: FC<VideoProps> = ({scenes, accentColor, audio, audioVolume}) => {
   return (
     <AbsoluteFill style={{backgroundColor: '#0b0b0f'}}>
       {scenes.map((scene, index) => renderScene(scene, index, accentColor))}
-      {audio ? <Audio src={staticFile(audio)} volume={0.25} /> : null}
+      {audio ? <Audio src={staticFile(audio)} volume={audioVolume ?? 1} /> : null}
     </AbsoluteFill>
   );
 };

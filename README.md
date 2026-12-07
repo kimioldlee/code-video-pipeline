@@ -86,6 +86,7 @@ scripts/
   scaffold.py                 # generate a project from assets/templates
   build.py                    # Manim → Remotion batch build with cache
   subtitles.py                # SRT → frame-accurate caption scenes
+  transcribe.py               # audio → SRT via faster-whisper
 assets/templates/
   remotion/                   # working TypeScript project (Remotion 4.x)
   manim/scene.py              # transparent-background scene template
@@ -121,6 +122,17 @@ python scripts/subtitles.py subs.srt --base data/01.json --offset 3 --max-chars 
 ```
 
 It converts seconds to frames, splits long cues at sentence then clause boundaries, trims overlaps, clamps anything past the end (with a warning), and rewrites only the `caption` scenes. Two invariants are enforced because violating them is always a bug: no two captions on screen at once, and at least 18 frames per cue at 30 fps.
+
+## Voice-over
+
+With narration, the audio is the timing authority:
+
+```bash
+python scripts/transcribe.py narration.mp3 --model small --language zh --glossary audio/glossary.txt
+python scripts/subtitles.py narration.srt --base data/01.json --drop-before 3
+```
+
+`transcribe.py` runs `faster-whisper` locally and fixes what raw ASR gets wrong for burned-in subtitles: traditional-Chinese output (OpenCC), one giant segment per paragraph (`word_timestamps` + re-cutting at punctuation), misheard technical terms (`--glossary`), and half-width punctuation. No GPU needed; `small` is the practical floor for Chinese.
 
 ## Licensing
 

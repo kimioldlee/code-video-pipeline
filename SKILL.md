@@ -112,6 +112,35 @@ It computes `frame = round(seconds × fps)`, splits cues longer than `--max-char
 
 Two rules the script enforces because they are always bugs: **no overlapping captions** (two boxes on screen at once) and **a minimum of 18 frames** per cue (anything shorter is unreadable at 30fps).
 
+### Voice-over: audio → captions, closed loop
+
+When the video has narration, the narration is the timing authority, not the animation:
+
+```bash
+# 1. transcribe locally (faster-whisper, CPU is fine for short clips)
+python <skill>/scripts/transcribe.py narration.mp3 --model small --language zh \
+    --glossary audio/glossary.txt
+
+# 2. turn the SRT into caption scenes, skipping lines a title card already shows
+python <skill>/scripts/subtitles.py narration.srt --base data/01.json --drop-before 3
+
+# 3. audio lives in remotion/public/audio/, referenced from the data file
+#    {"audio": "audio/narration.mp3", "audioVolume": 1}
+```
+
+`transcribe.py` handles the four things that make raw ASR unusable for burned-in subtitles:
+
+| Problem | Handling |
+|---|---|
+| Whisper returns traditional Chinese | `opencc` t2s conversion, plus a simplified-Chinese `initial_prompt` |
+| One 16-second segment for a whole paragraph | `word_timestamps=True`, then re-cut at punctuation so each cue is anchored to real speech |
+| Terms and symbols wrong (`复利`→`负利`, `e`→`一`) | `--glossary` map, applied before punctuation cleanup |
+| Half-width `,` `?` `!` in Chinese text | normalized to full width |
+
+Then `--drop-before` prevents the opening line from appearing twice (once as the title card, once as a caption).
+
+Practical notes: the model downloads on first run (~480 MB for `small`; set `HF_ENDPOINT=https://hf-mirror.com` behind a slow link). `small` is the practical floor for Chinese; `base` mishears technical terms badly. Word timestamps add ~20% runtime and are worth it.
+
 ## Step 3 — Render the pieces
 
 Manim first (slow), Remotion second (fast). Transparent background when a clip will sit on top of Remotion content:
@@ -180,5 +209,6 @@ Read only what the task needs.
 | `scripts/scaffold.py` | Create a project from `assets/templates/` |
 | `scripts/build.py` | Manim → Remotion batch build with cache |
 | `scripts/subtitles.py` | SRT → caption scenes with frame-accurate timing |
+| `scripts/transcribe.py` | audio → SRT via faster-whisper, with Chinese cleanup |
 | `assets/templates/remotion/` | Minimal working Remotion project (TS, 4.x) |
 | `assets/templates/manim/scene.py` | Transparent-background scene template |

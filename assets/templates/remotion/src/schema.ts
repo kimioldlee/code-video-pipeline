@@ -19,6 +19,7 @@ export type VideoProps = {
   title: string;
   accentColor: string;
   audio?: string;
+  audioVolume?: number;
   scenes: Scene[];
 };
 
