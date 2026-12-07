@@ -119,4 +119,15 @@ One JSON per video; `build.json` holds the engine config and the scene map.
 
 ## Status
 
-End-to-end verified on Windows 11 / Node 22 / Python 3.14: scaffold → composition detection → 1080p render → frame inspection. The Manim path requires the install steps above and was validated against the CLI contract, not executed on the authoring machine (no local Manim).
+End-to-end verified, both engines, on Windows 11 / Node 22 / Python 3.12 / Manim 0.22.1:
+
+- scaffold → data validation → Manim 1080p render (219 frames, 17 s) → VP9 alpha transcode (46 s) → Remotion composite → 13.3 s 1080p30 MP4
+- frames inspected for formula alignment, layer separation and caption/axis collisions
+- regression cases: 10-frame and 3-frame captions, unrendered clip in dry-run, `../` path traversal in `name`, invalid clip slug, zero-length video
+
+Two defects found and fixed while building the sample, both documented in the references:
+
+- Manim's `-t` output is qtrle `.mov`, which **Remotion's bundled FFmpeg cannot decode** (`Compositor error: Decoder not found`). Requires a VP9 alpha transcode; `build.py` now does it and caches the result.
+- `MathTex` fails outright without a TeX distribution, so the bundled scene template composes formulas from `Text` mobjects and renders on a bare machine.
+
+LaTeX remains optional: with TeX installed, `MathTex` gives better typography and is a drop-in replacement.

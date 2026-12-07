@@ -150,9 +150,45 @@ def find_rendered(media_dir: Path, key: str) -> Path | None:
     return max(hits, key=lambda p: p.stat().st_mtime)
 
 
+def find_cached(cache_dir: Path, digest: str, suffixes: tuple[str, ...]) -> Path | None:
+    for p in sorted(cache_dir.glob(f"{digest}.*")):
+        if p.suffix.lower() in suffixes:
+            return p
+    return None
+
+
+def transcode_alpha(src: Path, dst: Path) -> None:
+    """qtrle/ProRes .mov cannot be decoded by Remotion's bundled compositor.
+
+    Remotion ships a minimal FFmpeg build without the qtrle decoder, so a
+    transparent Manim .mov fails at composite time with "Decoder not found".
+    VP9 WebM with an alpha plane is the format its compositor reads.
+    """
+    ffmpeg = which("ffmpeg")
+    if not ffmpeg:
+        fail(
+            "ffmpeg not found — required to convert the transparent Manim clip to WebM. "
+            "Install FFmpeg and put it on PATH."
+        )
+    cmd = [
+        ffmpeg, "-v", "error", "-y",
+        "-i", str(src),
+        "-c:v", "libvpx-vp9",
+        "-pix_fmt", "yuva420p",
+        "-crf", "30", "-b:v", "0", "-row-mt", "1",
+        str(dst),
+    ]
+    log(f"  transcoding alpha -> {dst.name} (VP9, takes about 6x the clip length)")
+    proc = run(cmd, dst.parent)
+    if proc.returncode != 0 or not dst.exists():
+        tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-8:])
+        fail(f"alpha transcode failed for {src.name}\n{tail}")
+
+
 def render_clip(root: Path, cfg: dict, key: str, scene: str, dry: bool) -> str:
     manim_cfg = cfg.get("manim", {})
     script = root / manim_cfg.get("script", "manim/scene.py")
+    transparent = bool(manim_cfg.get("transparent", True))
     if not script.exists():
         fail(f"manim script not found: {script}")
 
@@ -162,17 +198,31 @@ def render_clip(root: Path, cfg: dict, key: str, scene: str, dry: bool) -> str:
     clips_dir.mkdir(parents=True, exist_ok=True)
 
     digest = scene_digest(script, scene, cfg)
-    cached = next(iter(sorted(cache_dir.glob(f"{digest}.*"))), None)
-    if cached is not None:
-        shutil.copy2(cached, clips_dir / f"{key}{cached.suffix}")
-        return "cached"
 
-    manim = which("manim")
-    if not manim and not dry:
-        fail("manim not installed — run: python -m pip install manim (Python 3.11/3.12)")
+    if transparent:
+        deliverable = cache_dir / f"{digest}.webm"
+        if deliverable.exists():
+            shutil.copy2(deliverable, clips_dir / f"{key}.webm")
+            return "cached"
+    else:
+        cached = find_cached(cache_dir, digest, (".mp4", ".mov", ".mkv"))
+        if cached is not None:
+            shutil.copy2(cached, clips_dir / f"{key}{cached.suffix}")
+            return "cached"
 
-    cmd = [
-        manim,
+    py = manim_cfg.get("python")
+    if py:
+        exe = [str(Path(py).expanduser()), "-m", "manim"]
+    else:
+        manim = which("manim")
+        if not manim and not dry:
+            fail(
+                "manim not found — install it, put it on PATH, "
+                'or set "manim": {"python": "<venv>/Scripts/python.exe"} in build.json'
+            )
+        exe = [manim or "manim"]
+
+    cmd = exe + [
         "render",
         str(script),
         scene,
@@ -186,24 +236,39 @@ def render_clip(root: Path, cfg: dict, key: str, scene: str, dry: bool) -> str:
         "--media_dir",
         str(root / "manim" / "media"),
     ]
-    if manim_cfg.get("transparent", True):
+    if transparent:
         cmd.append("-t")
 
     if dry:
-        log(f"  would render clip {scene} -> {key}")
+        log(f"  would render clip {scene} -> {key}" + (" (then VP9 alpha)" if transparent else ""))
         return "dry"
 
-    log(f"  manim {scene} ({key}) ...")
-    proc = run(cmd, root)
-    if proc.returncode != 0:
-        tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-12:])
-        fail(f"manim failed for {scene}\n{tail}")
+    # Reuse a previously rendered raw file even if the alpha step was interrupted.
+    raw = find_cached(cache_dir, digest, (".mov", ".mp4", ".mkv")) if transparent else None
 
-    produced = find_rendered(root / "manim" / "media", key)
-    if not produced:
-        fail(f"manim reported success but no output for {key}")
-    shutil.copy2(produced, cache_dir / f"{digest}{produced.suffix}")
-    shutil.copy2(produced, clips_dir / f"{key}{produced.suffix}")
+    if raw is None:
+        log(f"  manim {scene} ({key}) ...")
+        proc = run(cmd, root)
+        if proc.returncode != 0:
+            tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-12:])
+            fail(f"manim failed for {scene}\n{tail}")
+
+        produced = find_rendered(root / "manim" / "media", key)
+        if not produced:
+            fail(f"manim reported success but no output for {key}")
+        raw = cache_dir / f"{digest}{produced.suffix}"
+        shutil.copy2(produced, raw)
+        shutil.copy2(produced, clips_dir / f"{key}{produced.suffix}")
+
+    if transparent:
+        deliverable = cache_dir / f"{digest}.webm"
+        if not deliverable.exists():
+            transcode_alpha(raw, deliverable)
+        shutil.copy2(deliverable, clips_dir / f"{key}.webm")
+        stale = clips_dir / f"{key}{raw.suffix}"
+        if stale.exists():
+            stale.unlink()
+
     return "rendered"
 
 

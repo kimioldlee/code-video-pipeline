@@ -74,6 +74,14 @@ def manim_version() -> str | None:
     return None
 
 
+def latex_version() -> str | None:
+    for exe in ("latex", "pdflatex"):
+        rc, out = run([exe, "--version"])
+        if rc == 0 and out:
+            return out.splitlines()[0].strip()
+    return None
+
+
 def _module_installed() -> bool:
     try:
         import importlib.util
@@ -93,6 +101,7 @@ def main() -> int:
         "npm": first_line(["npm", "-v"]),
         "ffmpeg": first_line(["ffmpeg", "-version"]),
         "manim": manim_version(),
+        "latex": latex_version(),
         "chrome": find_chrome(),
         "npx": shutil.which("npx"),
     }
@@ -114,6 +123,18 @@ def main() -> int:
             "Create a 3.11/3.12 venv for Manim: py -3.12 -m venv .venv"
         )
 
+    if info["manim"] and not info["latex"]:
+        info["latex_note"] = (
+            "No LaTeX found: MathTex/Tex will fail. Either install TeX Live/MiKTeX/TinyTeX, "
+            "or build formulas from Text mobjects (see references/manim.md, 'No LaTeX')."
+        )
+
+    if info["manim"] and not shutil.which("manim"):
+        info["manim_path_note"] = (
+            "manim is importable but not on PATH. Point build.json at the interpreter: "
+            '"manim": {"python": "C:/path/to/venv/Scripts/python.exe", ...}'
+        )
+
     info["remotion_license"] = "free for individuals and companies of <=3 people; larger entities need a Company License"
     info["ready"] = not missing
     info["missing"] = [{"tool": t, "install": c} for t, c in missing]
@@ -123,11 +144,15 @@ def main() -> int:
     else:
         print("code-video-pipeline environment")
         print("-" * 46)
-        for key in ("os", "arch", "python", "node", "npm", "ffmpeg", "manim", "chrome"):
+        for key in ("os", "arch", "python", "node", "npm", "ffmpeg", "manim", "latex", "chrome"):
             value = info[key] or "--"
             print(f"{key:<8} {value}")
         if info.get("python_note"):
             print(f"\nnote     {info['python_note']}")
+        if info.get("latex_note"):
+            print(f"note     {info['latex_note']}")
+        if info.get("manim_path_note"):
+            print(f"note     {info['manim_path_note']}")
         if missing:
             print("\nmissing:")
             for tool, cmd in missing:

@@ -21,13 +21,16 @@ Symptom → likely cause → fix.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `latex failed` / `FileNotFoundError: latex` | No TeX distribution | Install TeX Live / MiKTeX, or switch `MathTex` → `Text` |
+| `Compositor error: Decoder not found` (500 on `/proxy?src=...mov`) | Manim's qtrle `.mov` cannot be decoded by Remotion's bundled FFmpeg | Transcode to VP9 WebM: `ffmpeg -i in.mov -c:v libvpx-vp9 -pix_fmt yuva420p -crf 30 -b:v 0 out.webm` (`build.py` does this automatically) |
+| `latex failed` / `FileNotFoundError: latex` | No TeX distribution | Install TeX Live / MiKTeX, or build the formula from `Text` mobjects |
+| `--format=webm` output has a black background | Manim encodes `yuv420p`, dropping alpha | Transcode from the `.mov` instead |
+| `manim: command not found` although `pip install manim` succeeded | Manim lives in a venv, not on PATH | Set `"manim": {"python": "<venv>/Scripts/python.exe"}` in `build.json` |
 | `ManimPango` / `pycairo` build error | Python version without wheels | Use Python 3.11 or 3.12 virtualenv |
-| Output has black background despite `-t` | Exported as `.mp4`, or OpenGL renderer | Render `.mov` with `-t` on the Cairo renderer |
+| Output has black background despite `-t` | Exported as `.mp4` | Render `.mov` with `-t` on the Cairo renderer |
 | Text overflows frame | Absolute coordinates | Wrap in `VGroup(...).arrange()`, respect the 13×7 safe area |
-| Render took 40 minutes | `-qh` during iteration | Iterate at `-ql`, final pass `-qh` |
+| Render took 40 minutes | `-qh` during iteration, or heavy LaTeX | Iterate at `-ql`; cut `MathTex` count |
 | Missing frames / jumps between sections | `next_section` + manual concatenation | Let `--save_sections` output, concatenate with FFmpeg |
-| CJK glyphs missing | Font not installed | `sudo apt install fonts-noto-cjk` / install the TTF system-wide |
+| CJK glyphs missing | Font not installed | `apt install fonts-noto-cjk` / install the TTF system-wide |
 | 4K render killed | Out of memory in Cairo | Render 1080p and upscale, or render in sections |
 
 ## Composition / handoff

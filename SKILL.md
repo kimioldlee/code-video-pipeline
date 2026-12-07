@@ -89,7 +89,7 @@ Every video is a JSON object. The composition receives it as `defaultProps` / `-
 
 Rules that prevent 90% of broken renders:
 
-- `clip` holds the key from `build.json.scenes`, not a filename. The build script resolves it to the real file (`<key>.mov`) and rewrites the props before rendering.
+- `clip` holds the key from `build.json.scenes`, not a filename. The build script resolves it to the real file (`<key>.webm`, or `<key>.mp4` when opaque) and rewrites the props before rendering.
 - `durationInFrames` must equal `fps × seconds` exactly; derive it, never hand-type it.
 - Sum of scene durations must not exceed the composition duration — clip, don't overflow.
 - Clip frame rate and composition frame rate must match. Render Manim with `-r 1920,1080 --fps 30` when Remotion uses 30 fps, or accept judder.
@@ -105,7 +105,7 @@ manim -qh -t --fps 30 -r 1920,1080 manim/scene.py CompoundInterest
 # -ql during iteration (480p15, ~10x faster), -qh only for the final pass
 ```
 
-Copy or let the build script move clips into `remotion/public/clips/`, then:
+A transparent `.mov` is **not** directly usable by Remotion — it must be transcoded to VP9 WebM first (see the Alpha constraint below). `build.py` handles this; a manual run does not.
 
 ```bash
 cd remotion
@@ -135,7 +135,9 @@ Cache behavior is deliberate: Manim renders are expensive and rarely change, so 
 ## Hard constraints and gotchas
 
 - **Licensing**: Manim is MIT, free for commercial use. Remotion is free for individuals and companies of ≤3 people; larger entities need a Company License. Check headcount before building a commercial pipeline, and never present Remotion as fully open source.
-- **Alpha**: MP4 has no alpha channel. Transparent overlays must be `.mov` (ProRes 4444 / qtrle) or `.webm` (VP9 with alpha). Rendering Manim to `.mp4` and expecting transparency silently produces a black background.
+- **Alpha**: MP4 has no alpha channel, so a transparent overlay cannot be MP4. Manim's `-t` produces `.mov` (qtrle, argb) — but **Remotion's bundled FFmpeg has no qtrle decoder** and fails at composite time with `Compositor error: Decoder not found`. The clip must be transcoded to VP9 WebM with an alpha plane (`-pix_fmt yuva420p`) before Remotion sees it. `build.py` does this automatically and caches the result; the transcode costs roughly 6× the clip length.
+- **LaTeX is optional**: `MathTex`/`Tex` need a TeX distribution. Without one, rendering dies with `FileNotFoundError: latex`. Compose formulas from `Text` mobjects instead (see `references/manim.md`), or install TeX Live / MiKTeX / TinyTeX.
+- **Safe area**: Manim owns the middle of the frame. Keep content above y = -2.2 and below y = +2.6 or it collides with Remotion's title and caption layers.
 - **Fonts**: install the same font in the OS where Manim runs and where Chromium runs. Missing fonts fall back and shift every layout by a few pixels.
 - **Chromium**: Remotion downloads its own headless browser on first render. Behind a proxy or offline, set `REMOTION_CHROME_EXECUTABLE` or pre-fetch via `npx remotion browser ensure`.
 - **Determinism**: `Math.random()` and `Date.now()` inside a component break frame reproducibility. Use `random()` from `remotion` with a seed.

@@ -78,6 +78,8 @@ Invariants the build script validates before rendering:
 
 Manim renders are keyed by `sha256(scene_source + quality + fps + resolution)`. When the hash matches `.cache/manim/<hash>.mov`, the render is skipped and the clip is copied. Editing one scene invalidates only that scene.
 
+When `transparent: true`, the cached artifact is `<hash>.webm` (VP9 with alpha), not the raw `.mov`: the transcode is expensive, so it is cached alongside and reused. The raw `.mov` is kept for debugging and is never fed to Remotion.
+
 Consequence: keep scene classes small and independent. One giant `Scene` with all content means every tweak re-renders the whole clip.
 
 Remotion renders are **not** cached — they are fast and depend on the whole composition. Use `--frames=0-299` for partial validation instead.
@@ -97,7 +99,9 @@ The economics invert at scale: Manim clips are shared across videos (render once
 
 | Item | Cost |
 |---|---|
-| Manim, 1 min at 1080p60 | 5–20 min CPU, more for heavy LaTeX |
+| Manim, 1 min at 1080p30, vector-only | 15–40 s CPU (far less than assumed for LaTeX-heavy content) |
+| Manim with lots of `MathTex` | 5–20 min CPU; LaTeX dominates |
+| VP9 alpha transcode, 1080p | ~6× clip length, single-threaded per clip |
 | Remotion, 1 min at 1080p30, simple graphics | 1–3 min CPU; 5–10 min with Three.js/filters |
 | Cloud render at scale | priced per vCPU-minute; a 1-min 1080p video typically lands in the cents range |
 | TTS voice-over | per character, or free locally with an offline TTS model |
