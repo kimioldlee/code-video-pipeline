@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Batch build: Manim clips -> Remotion render, one MP4 per data file.
+
+Usage:
+    python build.py build.json [--data-dir data] [--out-dir out]
+                              [--only NAME] [--jobs N] [--skip-clips]
+                              [--dry-run] [--keep-props]
+
+Runs from the project root (the directory containing build.json).
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures as futures
+import hashlib
+import json
+import platform
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+IS_WIN = platform.system() == "Windows"
+SAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+CLIP_KEY = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def safe_name(raw: object, fallback: str) -> str:
+    """Turn any input into a filesystem-safe slug (no separators, no '..')."""
+    text = SAFE_NAME.sub("-", str(raw if raw not in (None, "") else fallback)).strip("-.")
+    return text or fallback
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def run(cmd: list[str], cwd: Path, capture: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        capture_output=capture,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=IS_WIN,
+    )
+
+
+def which(name: str) -> str | None:
+    if shutil.which(name):
+        return name
+    if IS_WIN and shutil.which(name + ".cmd"):
+        return name + ".cmd"
+    return None
+
+
+def fail(msg: str) -> None:
+    raise SystemExit(f"error: {msg}")
+
+
+# ---------------------------------------------------------------- validation
+
+def load_config(path: Path) -> dict:
+    if not path.exists():
+        fail(f"{path} not found")
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    for key in ("fps", "width", "height"):
+        if key not in cfg:
+            fail(f"build.json missing '{key}'")
+    return cfg
+
+
+def load_all_data(data_dir: Path) -> list[dict]:
+    files = sorted(p for p in data_dir.glob("*.json"))
+    if not files:
+        fail(f"no data files in {data_dir}")
+    items = []
+    for p in files:
+        try:
+            items.append((p, json.loads(p.read_text(encoding="utf-8"))))
+        except json.JSONDecodeError as exc:
+            fail(f"{p.name}: invalid JSON ({exc})")
+    return items
+
+
+def validate(item: dict, path: Path, cfg: dict) -> None:
+    name = item.get("name", path.stem)
+    for key in ("fps", "width", "height", "durationInFrames", "scenes"):
+        if key not in item:
+            fail(f"{path.name}: missing '{key}'")
+    for key in ("fps", "width", "height"):
+        if item[key] != cfg[key]:
+            fail(f"{path.name}: {key}={item[key]} but build.json says {cfg[key]}")
+
+    total = item["durationInFrames"]
+    if not isinstance(total, int) or total <= 0:
+        fail(f"{path.name}: durationInFrames must be a positive integer, got {total!r}")
+    if not item["scenes"]:
+        fail(f"{path.name}: scenes is empty")
+    known = set(cfg.get("scenes", {}))
+    for i, sc in enumerate(item["scenes"]):
+        for key in ("type", "from", "durationInFrames"):
+            if key not in sc:
+                fail(f"{path.name}: scene #{i} missing '{key}'")
+        if not isinstance(sc["from"], int) or sc["from"] < 0:
+            fail(f"{path.name}: scene #{i} has invalid 'from'")
+        if not isinstance(sc["durationInFrames"], int) or sc["durationInFrames"] <= 0:
+            fail(f"{path.name}: scene #{i} has invalid 'durationInFrames'")
+        end = sc["from"] + sc["durationInFrames"]
+        if end > total:
+            fail(f"{path.name}: scene #{i} ends at {end} > duration {total}")
+        if sc["type"] == "clip":
+            clip = sc.get("clip")
+            if not clip:
+                fail(f"{path.name}: scene #{i} is a clip without 'clip'")
+            key = Path(clip).stem
+            if not CLIP_KEY.match(key) or key in ("..", "."):
+                fail(f"{path.name}: scene #{i} clip name '{clip}' is not a safe slug")
+            if key not in known:
+                fail(
+                    f"{path.name}: clip '{clip}' not in build.json scenes "
+                    f"(known: {', '.join(sorted(known)) or 'none'})"
+                )
+
+
+# ------------------------------------------------------------------- manim
+
+def scene_digest(script: Path, scene: str, cfg: dict) -> str:
+    payload = "|".join(
+        [
+            script.read_text(encoding="utf-8"),
+            scene,
+            str(cfg["manim"].get("quality", "-qh")),
+            str(cfg["manim"].get("transparent", True)),
+            f'{cfg["fps"]}x{cfg["width"]}x{cfg["height"]}',
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def find_rendered(media_dir: Path, key: str) -> Path | None:
+    hits = [
+        p
+        for p in media_dir.rglob(f"{key}.*")
+        if p.suffix.lower() in (".mov", ".mp4", ".webm", ".mkv")
+    ]
+    if not hits:
+        return None
+    return max(hits, key=lambda p: p.stat().st_mtime)
+
+
+def render_clip(root: Path, cfg: dict, key: str, scene: str, dry: bool) -> str:
+    manim_cfg = cfg.get("manim", {})
+    script = root / manim_cfg.get("script", "manim/scene.py")
+    if not script.exists():
+        fail(f"manim script not found: {script}")
+
+    cache_dir = root / ".cache" / "manim"
+    clips_dir = root / "remotion" / "public" / "clips"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    clips_dir.mkdir(parents=True, exist_ok=True)
+
+    digest = scene_digest(script, scene, cfg)
+    cached = next(iter(sorted(cache_dir.glob(f"{digest}.*"))), None)
+    if cached is not None:
+        shutil.copy2(cached, clips_dir / f"{key}{cached.suffix}")
+        return "cached"
+
+    manim = which("manim")
+    if not manim and not dry:
+        fail("manim not installed — run: python -m pip install manim (Python 3.11/3.12)")
+
+    cmd = [
+        manim,
+        "render",
+        str(script),
+        scene,
+        str(manim_cfg.get("quality", "-qh")),
+        "--fps",
+        str(cfg["fps"]),
+        "-r",
+        f'{cfg["width"]},{cfg["height"]}',
+        "-o",
+        key,
+        "--media_dir",
+        str(root / "manim" / "media"),
+    ]
+    if manim_cfg.get("transparent", True):
+        cmd.append("-t")
+
+    if dry:
+        log(f"  would render clip {scene} -> {key}")
+        return "dry"
+
+    log(f"  manim {scene} ({key}) ...")
+    proc = run(cmd, root)
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-12:])
+        fail(f"manim failed for {scene}\n{tail}")
+
+    produced = find_rendered(root / "manim" / "media", key)
+    if not produced:
+        fail(f"manim reported success but no output for {key}")
+    shutil.copy2(produced, cache_dir / f"{digest}{produced.suffix}")
+    shutil.copy2(produced, clips_dir / f"{key}{produced.suffix}")
+    return "rendered"
+
+
+# ---------------------------------------------------------------- remotion
+
+def render_video(root: Path, cfg: dict, item: dict, path: Path, out_dir: Path, dry: bool) -> str:
+    rem_cfg = cfg.get("remotion", {})
+    entry = root / rem_cfg.get("entry", "remotion/src/index.ts")
+    composition = rem_cfg.get("composition", "Video")
+    if not entry.exists():
+        fail(f"remotion entry not found: {entry}")
+
+    clips = root / "remotion" / "public" / "clips"
+    resolved = []
+    for sc in item["scenes"]:
+        if sc["type"] != "clip":
+            resolved.append(sc)
+            continue
+        key = Path(sc["clip"]).stem
+        found = find_rendered(clips, key)
+        if not found:
+            if dry:
+                log(f"  clip '{key}' not rendered yet (dry run, skipping check)")
+                resolved.append({**sc, "clip": f"{key}.mov"})
+                continue
+            fail(f"clip '{key}' missing in {clips} — run the clip step first")
+        resolved.append({**sc, "clip": found.name})
+
+    props = {**item, "scenes": resolved}
+    props_dir = root / ".cache" / "props"
+    props_dir.mkdir(parents=True, exist_ok=True)
+    props_path = props_dir / f"{safe_name(path.stem, 'video')}.json"
+    props_path.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{safe_name(item.get('name'), path.stem)}.mp4"
+
+    npx = which("npx")
+    if not npx:
+        fail("npx not found — install Node.js")
+
+    cmd = [
+        npx,
+        "remotion",
+        "render",
+        str(entry),
+        composition,
+        str(target),
+        f"--props={props_path}",
+        "--overwrite",
+    ]
+    if rem_cfg.get("concurrency"):
+        cmd.append(f'--concurrency={rem_cfg["concurrency"]}')
+
+    if dry:
+        log(f"  would render -> {target.name}")
+        return "dry"
+
+    log(f"  remotion {target.name} ...")
+    proc = run(cmd, root / "remotion")
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stderr or proc.stdout or "").strip().splitlines()[-12:])
+        fail(f"remotion failed for {target.name}\n{tail}")
+    if not target.exists():
+        fail(f"remotion returned 0 but {target} is missing")
+    return "rendered"
+
+
+# -------------------------------------------------------------------- main
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("config", nargs="?", default="build.json")
+    ap.add_argument("--data-dir", default="data")
+    ap.add_argument("--out-dir", default="out")
+    ap.add_argument("--only", default=None, help="render a single data file, by name or stem")
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--skip-clips", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    root = Path(args.config).resolve().parent
+    cfg = load_config(root / Path(args.config).name)
+    data_dir = root / args.data_dir
+    out_dir = root / args.out_dir
+
+    items = load_all_data(data_dir)
+    if args.only:
+        items = [
+            (p, d)
+            for p, d in items
+            if args.only in (p.stem, d.get("name"))
+        ]
+        if not items:
+            fail(f"no data file matches --only {args.only}")
+
+    for path, item in items:
+        validate(item, path, cfg)
+
+    log(f"project  {root.name}  ({len(items)} video(s), {cfg['width']}x{cfg['height']} @ {cfg['fps']}fps)")
+
+    targets: dict[str, str] = {}
+    for path, item in items:
+        t = safe_name(item.get("name"), path.stem)
+        if t in targets:
+            log(f"warning  {path.name} and {targets[t]} both render {t}.mp4 — the later one wins")
+        targets[t] = path.name
+
+    needed: dict[str, str] = {}
+    for _, item in items:
+        for sc in item["scenes"]:
+            if sc["type"] == "clip":
+                key = Path(sc["clip"]).stem
+                needed[key] = cfg["scenes"][key]
+
+    if not args.skip_clips and needed:
+        log(f"\nclips ({len(needed)})")
+        stats = {"cached": 0, "rendered": 0, "dry": 0}
+        for key, scene in needed.items():
+            stats[render_clip(root, cfg, key, scene, args.dry_run)] += 1
+        log(f"  {stats['rendered']} rendered, {stats['cached']} cached")
+
+    log("\nvideos")
+    if args.jobs > 1:
+        with futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            jobs = [
+                pool.submit(render_video, root, cfg, item, path, out_dir, args.dry_run)
+                for path, item in items
+            ]
+            for job in futures.as_completed(jobs):
+                job.result()
+    else:
+        for path, item in items:
+            render_video(root, cfg, item, path, out_dir, args.dry_run)
+
+    log(f"\ndone -> {out_dir}")
+    if not args.dry_run:
+        log("verify: ffprobe out/<name>.mp4   and pull one frame per scene")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
