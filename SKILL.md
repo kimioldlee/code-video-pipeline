@@ -42,8 +42,13 @@ sudo apt install ffmpeg             # Debian/Ubuntu
 # Manim (Python 3.9–3.12 recommended; 3.13+ may break some builds)
 python -m pip install manim
 
-# Remotion is installed per-project by npm, no global install needed
+# TeX, only if you need MathTex/Tex. Portable route, no admin rights:
+# download https://github.com/rstudio/tinytex-releases/releases -> TinyTeX-vYYYY.MM.DD.zip
+# extract, then add <TinyTeX>/bin/windows to PATH
+tlmgr install dvisvgm    # Manim needs it; the cross-platform zip ships without it
 ```
+
+If `pip` fails with SSL errors or falls back to compiling `srt` from source, retry against a mirror: `-i https://pypi.tuna.tsinghua.edu.cn/simple`.
 
 Do not install Remotion globally. Do not `pip install manim` into a Python 3.14 environment without checking — Manim's dependency chain (pycairo, ManimPango) frequently has no wheels there; prefer a 3.11/3.12 virtualenv.
 

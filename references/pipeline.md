@@ -66,6 +66,18 @@ One JSON per video, identical shape:
 }
 ```
 
+A data file may instead target a different composition and pass a named clip map:
+
+```json
+{
+  "name": "compare", "composition": "Compare",
+  "fps": 30, "width": 1920, "height": 1080, "durationInFrames": 300,
+  "clips": {"left": "compound-interest", "right": "compound-interest-tex"}
+}
+```
+
+`composition` overrides `remotion.composition` from `build.json`, and `clips` values are resolved to real filenames exactly like `scenes[].clip`. This keeps non-timeline compositions — side-by-side comparisons, grids, dashboards — inside the same batch driver.
+
 Invariants the build script validates before rendering:
 
 1. `fps`, `width`, `height` match `build.json` exactly.
@@ -80,7 +92,7 @@ Manim renders are keyed by `sha256(scene_source + quality + fps + resolution)`. 
 
 When `transparent: true`, the cached artifact is `<hash>.webm` (VP9 with alpha), not the raw `.mov`: the transcode is expensive, so it is cached alongside and reused. The raw `.mov` is kept for debugging and is never fed to Remotion.
 
-Consequence: keep scene classes small and independent. One giant `Scene` with all content means every tweak re-renders the whole clip.
+Consequence: the hash covers the **whole script file**, so editing one scene re-renders every clip that lives in it. Split scenes into separate files when they change on different schedules, and keep each scene small so a re-render stays cheap.
 
 Remotion renders are **not** cached — they are fast and depend on the whole composition. Use `--frames=0-299` for partial validation instead.
 

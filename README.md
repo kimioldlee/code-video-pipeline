@@ -48,7 +48,7 @@ npx -y skills@latest add kimioldlee/code-video-pipeline -g -y
 | Node.js | 18+ | Remotion renders through headless Chromium |
 | Python | 3.11 / 3.12 for Manim | 3.13+ often lacks `ManimPango`/`pycairo` wheels |
 | FFmpeg | any recent | system install for Manim; Remotion bundles its own |
-| LaTeX | optional | only for `MathTex` / `Tex` scenes |
+| LaTeX | optional | only for `MathTex` / `Tex` scenes; Manim also needs `dvisvgm`, which the portable TinyTeX zip omits (`tlmgr install dvisvgm`) |
 
 Check the machine before building:
 
@@ -122,6 +122,7 @@ One JSON per video; `build.json` holds the engine config and the scene map.
 End-to-end verified, both engines, on Windows 11 / Node 22 / Python 3.12 / Manim 0.22.1:
 
 - scaffold → data validation → Manim 1080p render (219 frames, 17 s) → VP9 alpha transcode (46 s) → Remotion composite → 13.3 s 1080p30 MP4
+- second pass with `MathTex` under TinyTeX: same scene, 2 clips, side-by-side comparison composition, 8.3 s MP4
 - frames inspected for formula alignment, layer separation and caption/axis collisions
 - regression cases: 10-frame and 3-frame captions, unrendered clip in dry-run, `../` path traversal in `name`, invalid clip slug, zero-length video
 
@@ -130,4 +131,4 @@ Two defects found and fixed while building the sample, both documented in the re
 - Manim's `-t` output is qtrle `.mov`, which **Remotion's bundled FFmpeg cannot decode** (`Compositor error: Decoder not found`). Requires a VP9 alpha transcode; `build.py` now does it and caches the result.
 - `MathTex` fails outright without a TeX distribution, so the bundled scene template composes formulas from `Text` mobjects and renders on a bare machine.
 
-LaTeX remains optional: with TeX installed, `MathTex` gives better typography and is a drop-in replacement.
+LaTeX was then installed (TinyTeX, portable) and the same scene re-rendered with `MathTex` to verify both paths. The comparison is honest about the tradeoff: LaTeX wins on typography (italic variables, fraction bars that grow with content, parentheses sized to the fraction), costs a TeX install plus `tlmgr install dvisvgm`, and renders slower. The `Text` route has none of that setup and is good enough for casual explainers.

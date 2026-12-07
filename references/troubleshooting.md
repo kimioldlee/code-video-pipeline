@@ -23,6 +23,7 @@ Symptom → likely cause → fix.
 |---|---|---|
 | `Compositor error: Decoder not found` (500 on `/proxy?src=...mov`) | Manim's qtrle `.mov` cannot be decoded by Remotion's bundled FFmpeg | Transcode to VP9 WebM: `ffmpeg -i in.mov -c:v libvpx-vp9 -pix_fmt yuva420p -crf 30 -b:v 0 out.webm` (`build.py` does this automatically) |
 | `latex failed` / `FileNotFoundError: latex` | No TeX distribution | Install TeX Live / MiKTeX, or build the formula from `Text` mobjects |
+| `latex` is on PATH but `FileNotFoundError: [WinError 2]` persists | Manim also shells out to `dvisvgm` | `tlmgr install dvisvgm` (the portable TinyTeX zip omits it) |
 | `--format=webm` output has a black background | Manim encodes `yuv420p`, dropping alpha | Transcode from the `.mov` instead |
 | `manim: command not found` although `pip install manim` succeeded | Manim lives in a venv, not on PATH | Set `"manim": {"python": "<venv>/Scripts/python.exe"}` in `build.json` |
 | `ManimPango` / `pycairo` build error | Python version without wheels | Use Python 3.11 or 3.12 virtualenv |

@@ -86,9 +86,12 @@ def load_all_data(data_dir: Path) -> list[dict]:
 
 def validate(item: dict, path: Path, cfg: dict) -> None:
     name = item.get("name", path.stem)
-    for key in ("fps", "width", "height", "durationInFrames", "scenes"):
+    required = ("fps", "width", "height", "durationInFrames")
+    for key in required:
         if key not in item:
             fail(f"{path.name}: missing '{key}'")
+    if "scenes" not in item and "clips" not in item:
+        fail(f"{path.name}: needs either 'scenes' (timeline) or 'clips' (named clip map)")
     for key in ("fps", "width", "height"):
         if item[key] != cfg[key]:
             fail(f"{path.name}: {key}={item[key]} but build.json says {cfg[key]}")
@@ -96,9 +99,17 @@ def validate(item: dict, path: Path, cfg: dict) -> None:
     total = item["durationInFrames"]
     if not isinstance(total, int) or total <= 0:
         fail(f"{path.name}: durationInFrames must be a positive integer, got {total!r}")
+
+    known = set(cfg.get("scenes", {}))
+    for key, clip in (item.get("clips") or {}).items():
+        stem = Path(str(clip)).stem
+        if stem not in known:
+            fail(f"{path.name}: clip '{clip}' (key '{key}') not in build.json scenes")
+
+    if "scenes" not in item:
+        return
     if not item["scenes"]:
         fail(f"{path.name}: scenes is empty")
-    known = set(cfg.get("scenes", {}))
     for i, sc in enumerate(item["scenes"]):
         for key in ("type", "from", "durationInFrames"):
             if key not in sc:
@@ -277,27 +288,34 @@ def render_clip(root: Path, cfg: dict, key: str, scene: str, dry: bool) -> str:
 def render_video(root: Path, cfg: dict, item: dict, path: Path, out_dir: Path, dry: bool) -> str:
     rem_cfg = cfg.get("remotion", {})
     entry = root / rem_cfg.get("entry", "remotion/src/index.ts")
-    composition = rem_cfg.get("composition", "Video")
+    composition = item.get("composition") or rem_cfg.get("composition", "Video")
     if not entry.exists():
         fail(f"remotion entry not found: {entry}")
 
     clips = root / "remotion" / "public" / "clips"
-    resolved = []
-    for sc in item["scenes"]:
-        if sc["type"] != "clip":
-            resolved.append(sc)
-            continue
-        key = Path(sc["clip"]).stem
-        found = find_rendered(clips, key)
-        if not found:
-            if dry:
-                log(f"  clip '{key}' not rendered yet (dry run, skipping check)")
-                resolved.append({**sc, "clip": f"{key}.mov"})
-                continue
-            fail(f"clip '{key}' missing in {clips} — run the clip step first")
-        resolved.append({**sc, "clip": found.name})
 
-    props = {**item, "scenes": resolved}
+    def resolve(clip: str) -> str | None:
+        key = Path(str(clip)).stem
+        found = find_rendered(clips, key)
+        if found:
+            return found.name
+        if dry:
+            log(f"  clip '{key}' not rendered yet (dry run, skipping check)")
+            return f"{key}.mov"
+        fail(f"clip '{key}' missing in {clips} — run the clip step first")
+        return None
+
+    props = dict(item)
+    if "scenes" in item:
+        resolved = []
+        for sc in item["scenes"]:
+            if sc["type"] != "clip":
+                resolved.append(sc)
+                continue
+            resolved.append({**sc, "clip": resolve(sc["clip"])})
+        props["scenes"] = resolved
+    if "clips" in item:
+        props["clips"] = {k: resolve(v) for k, v in item["clips"].items()}
     props_dir = root / ".cache" / "props"
     props_dir.mkdir(parents=True, exist_ok=True)
     props_path = props_dir / f"{safe_name(path.stem, 'video')}.json"
@@ -379,10 +397,13 @@ def main() -> int:
 
     needed: dict[str, str] = {}
     for _, item in items:
-        for sc in item["scenes"]:
+        for sc in item.get("scenes", []):
             if sc["type"] == "clip":
-                key = Path(sc["clip"]).stem
+                key = Path(str(sc["clip"])).stem
                 needed[key] = cfg["scenes"][key]
+        for clip in (item.get("clips") or {}).values():
+            key = Path(str(clip)).stem
+            needed[key] = cfg["scenes"][key]
 
     if not args.skip_clips and needed:
         log(f"\nclips ({len(needed)})")
