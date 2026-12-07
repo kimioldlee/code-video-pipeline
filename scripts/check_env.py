@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -61,17 +62,22 @@ def find_chrome() -> str | None:
     return None
 
 
+def ffmpeg_version() -> str | None:
+    line = first_line(["ffmpeg", "-version"])
+    if not line:
+        return None
+    match = re.search(r"ffmpeg version (\S+)", line)
+    return match.group(1) if match else line
+
+
 def manim_version() -> str | None:
     if not shutil.which("manim") and not _module_installed():
         return None
     rc, out = run([sys.executable, "-m", "manim", "--version"])
     if rc != 0:
         return None
-    for line in out.splitlines():
-        line = line.strip()
-        if line and any(ch.isdigit() for ch in line) and "python" not in line.lower():
-            return line.split()[0]
-    return None
+    match = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", out)
+    return match.group(1) if match else None
 
 
 def latex_version() -> str | None:
@@ -99,7 +105,7 @@ def main() -> int:
         "python_executable": sys.executable,
         "node": first_line(["node", "-v"]),
         "npm": first_line(["npm", "-v"]),
-        "ffmpeg": first_line(["ffmpeg", "-version"]),
+        "ffmpeg": ffmpeg_version(),
         "manim": manim_version(),
         "latex": latex_version(),
         "chrome": find_chrome(),
