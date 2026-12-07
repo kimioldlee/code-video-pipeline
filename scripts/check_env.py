@@ -73,7 +73,7 @@ def ffmpeg_version() -> str | None:
 def manim_version() -> str | None:
     if not shutil.which("manim") and not _module_installed():
         return None
-    rc, out = run([sys.executable, "-m", "manim", "--version"])
+    rc, out = run([sys.executable, "-m", "manim", "--version"], timeout=90)
     if rc != 0:
         return None
     match = re.search(r"v?(\d+\.\d+(?:\.\d+)?)", out)
